@@ -1,53 +1,79 @@
-Part 1: Extracting and Preparing Comments
+# YouTube Comment Sentiment Pipeline
 
-Fetching Comments:
-We use the YouTube Data API to retrieve comments from a specific video.
-Comments are extracted iteratively, handling pagination for large datasets.
-Each comment's text, author, and date are stored in a list.
-Creating a DataFrame:
-The gathered comments are converted into a pandas DataFrame for easy manipulation.
-This DataFrame is saved as a CSV file for later use.
-Part 2: Processing Comments with Spark
+An end-to-end NLP pipeline that collects YouTube comments, cleans them at scale with **PySpark**, labels them with a **lexicon model (VADER)** and a **multilingual transformer (XLM-RoBERTa)**, trains a fast **TF-IDF + Logistic Regression** classifier, and serves all three in a **Streamlit** app.
 
-Spark Session & Data Loading:
-A Spark session is initialized to handle distributed data processing.
-The comment data (CSV file) is loaded into a Spark DataFrame.
-The schema of the DataFrame is inspected to understand the data structure.
-Data Cleaning:
-A custom function (clean_comment) is implemented to:
-Remove HTML tags
-Decode special characters (entities)
-This function is applied, creating a new column with cleaned comments.
-Tokenization and Stop Word Removal:
-Spark's MLlib library is used for text processing:
-Words are extracted from comments using a Tokenizer.
-Common stop words (e.g., "the", "a") are removed using StopWordsRemover.
-These steps create columns with tokenized words and filtered words.
-Deduplication:
-Unique comments are obtained by joining filtered words into a single string and then removing duplicates.
-Saving Processed Data:
-The processed data (including original comments, cleaned comments, filtered words, author details, and timestamps) is saved to a new CSV file.
-Existing output directories are cleared to avoid conflicts.
-Record Count Monitoring:
-The script tracks the number of comments at each stage (initial load, after cleaning, tokenization, etc.) to:
-Validate data integrity
-Track the effectiveness of data transformations
-This pipeline ensures clean and well-structured data, ready for further analysis.
+**Stack:** Python · YouTube Data API v3 · PySpark · NLTK VADER · Hugging Face Transformers · scikit-learn · Streamlit · GitHub Actions
 
-Part 3: Sentiment Analysis with Spark and NLTK
+---
 
-Loading Processed Comments:
-The previously processed comment data (CSV) is loaded into a Spark DataFrame.
-The schema and sample rows are examined to verify data structure.
-Sentiment Analysis UDF:
-NLTK's VADER library is used for sentiment analysis.
-A user-defined function (analyze_sentiment) is created to apply VADER to each comment.
-This function classifies comments as positive, negative, or neutral based on their sentiment score.
-A new column named "sentiment" is added to the DataFrame with the sentiment classification.
-Sentiment Aggregation and Visualization:
-The DataFrame is grouped by sentiment categories (positive, negative, neutral).
-Sentiment distribution is visualized using bar charts with seaborn and matplotlib.
-Sentiment Score Distribution:
-A function (get_sentiment_score) calculates the sentiment score for each comment (intensity).
-The distribution of these scores is visualized to understand the spread and intensity of emotions within the comments.
-This sentiment analysis provides insights into audience opinions and emotional responses to the YouTube video.
+## Pipeline
+
+```mermaid
+flowchart LR
+    A[YouTube Data API] --> B[Clean<br/>HTML, URLs, mentions,<br/>timestamps, dedup]
+    B --> C1[VADER<br/>lexicon labels]
+    B --> C2[XLM-RoBERTa<br/>transformer labels]
+    C1 --> D[TF-IDF word + char n-grams<br/>+ Logistic Regression]
+    C1 & C2 --> E[Agreement analysis<br/>accuracy, Cohen's kappa]
+    D --> F[Streamlit app]
+    C2 --> F
+```
+
+| Stage | Module | Notes |
+|---|---|---|
+| Collect | `src/sentiment/fetch.py` | Paginated `commentThreads` calls; the API key comes from the `YOUTUBE_API_KEY` env var |
+| Clean | `src/sentiment/clean.py` | Removes HTML entities, URLs, @mentions and timestamps; keeps emoji; drops author handles |
+| Scale-out | `src/sentiment/spark_job.py` | The same cleaning and labelling as Spark `pandas_udf`s, written to Parquet |
+| Label | `src/sentiment/label.py` | VADER compound score at ±0.05; `cardiffnlp/twitter-xlm-roberta-base-sentiment`, chosen because many comments aren't in English |
+| Train | `src/sentiment/train.py` | 5-fold stratified CV, held-out test split, saves model, metrics and confusion matrix |
+| Serve | `app.py` | Single comment or batch CSV, with all three models side by side |
+
+### What changed from v1 (see `notebooks/`)
+The first version (notebook 03) averaged spaCy word vectors and trained Multinomial Naive Bayes on **240 downsampled comments**. It reached **46% accuracy**, below what you'd expect from a 3-class baseline. v2 fixes the main problems:
+- **Negation.** Averaged word vectors make "not good" look like "good". Word and character n-grams keep that difference, along with slang and emoji cues.
+- **Wasted data.** v1 threw away about 85% of the comments to balance the classes. v2 trains on all of them and uses `class_weight="balanced"` instead.
+- **Model fit.** Multinomial NB expects counts, not min-max-scaled dense vectors. v2 uses Logistic Regression.
+- **Honest evaluation.** VADER labels are *weak* labels, not human ground truth. v2 measures how often VADER agrees with an independent transformer (accuracy and Cohen's κ), so the label noise is visible.
+
+## Results
+
+Run `python -m sentiment.train` and copy the values from `artifacts/metrics.json`:
+
+| Metric | Value |
+|---|---|
+| Comments after cleaning | _fill in_ |
+| TF-IDF + LR macro-F1 (5-fold CV) | _fill in_ |
+| TF-IDF + LR macro-F1 (held-out test) | _fill in_ |
+| VADER vs XLM-RoBERTa agreement / κ | _fill in_ |
+| v1 baseline (spaCy + NB) accuracy | 0.46 |
+
+## Quick start
+
+```bash
+pip install -r requirements.txt
+export PYTHONPATH=src
+
+# optional: collect fresh comments
+export YOUTUBE_API_KEY=...
+python -m sentiment.fetch <VIDEO_ID> -o data/youtube_comments_raw.csv
+
+python -m sentiment.train --data data/youtube_comments_raw.csv   # add --no-transformer for a CPU-light run
+streamlit run app.py
+
+# large dumps
+spark-submit src/sentiment/spark_job.py data/youtube_comments_raw.csv data/spark_out
+```
+
+## Repository layout
+
+```
+src/sentiment/   fetch, clean, label, spark_job, train
+app.py           Streamlit app
+notebooks/       original exploratory notebooks (v1: Colab + Databricks)
+data/            ~1.9k comments from a Red Bull video
+tests/           unit tests (run in CI)
+```
+
+## Limitations
+- Labels come from models, not human annotators. For a production system I'd hand-label a few hundred comments as a gold test set.
+- The data comes from a single video, so the topic and vocabulary are narrow.
