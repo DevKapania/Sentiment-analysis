@@ -1,14 +1,8 @@
-"""End-to-end run: clean -> label (VADER + RoBERTa) -> train TF-IDF classifier -> report.
+"""Clean -> label (VADER + RoBERTa) -> train TF-IDF + LogReg -> save metrics.
 
     python -m sentiment.train --data data/youtube_comments_raw.csv
 
-Outputs in artifacts/: labelled.csv, model.joblib, metrics.json, confusion_matrix.png
-
-Why TF-IDF + Logistic Regression instead of the old spaCy-vector + MultinomialNB:
-mean-pooled word vectors blur negation ("not good" ~ "good"), and MultinomialNB on
-min-max-scaled dense vectors is a poor fit. Word + char n-grams keep negation, slang
-and emoji cues, and class_weight="balanced" handles the skew without throwing away
-~85% of the data by downsampling (the old notebook trained on 240 rows).
+Writes artifacts/: labelled.csv, model.joblib, metrics.json, confusion_matrix.png
 """
 from __future__ import annotations
 

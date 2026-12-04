@@ -1,7 +1,6 @@
-"""Labelling: VADER (lexicon, fast) and a pretrained transformer (contextual, multilingual-aware).
+"""Labelling with VADER and a pretrained multilingual RoBERTa model.
 
-Neither is human ground truth. The pipeline reports *agreement* between them and uses
-VADER labels only as weak supervision for the lightweight classifier.
+VADER labels are used as (noisy) training labels; RoBERTa is used to check them.
 """
 from __future__ import annotations
 

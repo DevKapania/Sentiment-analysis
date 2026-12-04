@@ -15,7 +15,7 @@ _REPEAT = re.compile(r"(.)\1{3,}")
 
 
 def clean_text(text: str | None) -> str:
-    """Normalise a raw YouTube comment. Emojis are kept: they carry sentiment signal."""
+    """Clean one comment. Emojis are kept on purpose."""
     if not isinstance(text, str):
         return ""
     t = html.unescape(text)
